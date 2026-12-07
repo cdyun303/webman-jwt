@@ -1,6 +1,7 @@
 # Webman Jwt扩展
 
-> Json web token 是为了在网络应用环境间传递声明而执行的一种基于JSON的开放标准（(RFC 7519)。该token被设计为紧凑且安全的，特别适用于分布式站点的单点登录（SSO）场景。
+- Json web token 是为了在网络应用环境间传递声明而执行的一种基于JSON的开放标准（(RFC 7519)。该token被设计为紧凑且安全的，特别适用于分布式站点的单点登录（SSO）场景。
+- 如需使用Cache缓存时，同时兼容下面推荐的redis缓存包
 
 ## 安装
 
@@ -8,7 +9,51 @@
 composer require cdyun/webman-jwt
 ```
 
+## redis缓存使用推荐包
+
+**1、 cdyun/webman-cache(推荐使用)**
+基于Think-Cache 的封装，增加了协程和连接池支持，同时支持webman非协程环境。 本缓存只支持redis和文件驱动。
+
+```bash
+composer require cdyun/webman-cache
+```
+
+##### 基础Cache类
+
+```PHP
+# 提供的接口参考think-cache
+use Cdyun\WebmanCache\Cache;
+```
+
+##### 基于基础Cache封装的CacheEnforcer类
+
+- 增加了全局默认参数配置（默认全局标签、默认过期时间）
+
+- 保留默认缓存驱动接口，同时增加了单独的redis缓存接口
+
+```PHP
+use Cdyun\WebmanCache\CacheEnforcer;
+
+方法：setRedis、getRedis、delRedis、clearRedis、hasRedis
+```
+
+**2、 webman/think-cache(推荐使用)**
+think-cache是从thinkphp框架抽离出的一个组件，并添加了连接池功能，自动支持协程和非协程环境。
+
+```bash
+composer require -W webman/think-cache
+```
+
+**3、 webman/cache**
+webman/cache是基于symfony/cache开发的缓存组件，兼容协程和非协程环境，支持连接池。
+- 不支持tag方法标签，且键名严格PSR-6 不允许的保留字符
+
+```bash
+composer require -W webman/cache
+```
+
 ## 特性
+
 - ✅ 支持自定义扩展数据
 - ✅ 支持单令牌和双令牌
 - ✅ 开启双令牌时，支持是否开启刷新令牌轮换（需要使用缓存）
@@ -117,18 +162,17 @@ return json($jwt);
   "access_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI...",
   "refresh_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUz..."
 }
-
 ```
 
 - 参数描述
 
-| 参数 | 类型 | 描述 | 示例值 |
-|--------|----------|----------|----------|
-| type | string | Token 类型 | Bearer |
-| expires | int | 凭证有效时间，单位：秒 | 3600 |
-| etag | string | 令牌唯一标识 | jwt:web:303:1773218983 |
-| access_token | string | 访问令牌 | XXXXXXXXXXXXXXXXXXXX |
-| refresh_token | string | 刷新令牌 | XXXXXXXXXXXXXXXXXXXX |
+| 参数          | 类型   | 描述                   | 示例值                 |
+| ------------- | ------ | ---------------------- | ---------------------- |
+| type          | string | Token 类型             | Bearer                 |
+| expires       | int    | 凭证有效时间，单位：秒 | 3600                   |
+| etag          | string | 令牌唯一标识           | jwt:web:303:1773218983 |
+| access_token  | string | 访问令牌               | XXXXXXXXXXXXXXXXXXXX   |
+| refresh_token | string | 刷新令牌               | XXXXXXXXXXXXXXXXXXXX   |
 
 ### 刷新 Token
 
@@ -259,22 +303,26 @@ JwtEnforcer::clearClientUser('mobile');
 #### 模式 A：刷新令牌静态
 
 - **流程：**
+
 1. 用户登录，获得 Access_A 和 Refresh_A。
 2. Access_A 过期。
 3. 客户端发送 Refresh_A 请求新令牌。
 4. 服务端验证 Refresh_A 有效，返回新的 Access_B，继续使用 Refresh_A。
 
 - **优点：**
+
 1. 实现简单。
 2. 用户体验好，长期无需重新登录。
 
 - **缺点（安全风险）：**
+
 1. 泄露风险高：如果 Refresh_A 被黑客窃取，只要它在有效期内，黑客可以无限次地生成新的 Access Token。即使原用户修改了密码或注销，只要黑客手里的 Refresh Token 没过期，攻击依然有效（除非你有全局黑名单机制）。
 2. 无法感知异常：很难发现令牌是否被盗用。
 
 #### 模式 B：刷新令牌轮换
 
 - **流程：**
+
 1. 用户登录，获得 Access_A 和 Refresh_A。
 2. Access_A 过期。
 3. 客户端发送 Refresh_A 请求新令牌。
@@ -285,19 +333,22 @@ JwtEnforcer::clearClientUser('mobile');
 8. 在绝对过期时间到期后，会删除 Refresh_B，防止用户永远不重新认证。
 
 - **优点：**
+
 1. 自动检测盗用：如果黑客窃取了 Refresh_A 并先于真实用户使用它，当真实用户尝试使用 Refresh_A 时，服务端会发现它已经失效（因为被黑客用过了），从而可以触发安全警报（如强制所有设备下线、要求重新认证）。
 2. 缩短攻击窗口：每个 Refresh Token 只能使用一次。
+
 - **缺点：**
+
 1. 实现稍复杂，需要服务端存储 Refresh Token 的状态（或使用短效签名+黑名单）。
 2. 如果网络波动导致客户端发出了请求但没收到响应（例如发了 Refresh_A 但超时未收到 Refresh_B），客户端重试时可能会因为 Refresh_A 已失效而失败，需要处理这种“并发/重试”场景。
 
 ### 场景选择
 
-| 场景 | 建议策略 | 理由 |
-|--------|----------|----------|
-| **高安全需求 (银行、支付、企业后台)** | **必须轮换 (模式 B)** | 防止令牌泄露后的长期潜伏，支持异常检测。 |
-| **普通互联网应用 (社交、资讯)** | **建议轮换** 或 **长有效期 + 短Access** | 平衡安全与体验。如果不想做轮换，务必确保 Refresh Token 有较短的绝对有效期（如 7-14 天），并结合 IP 指纹校验。 |
-| **IoT 设备 / 极低频交互** | **静态 (模式 A)** | 设备可能长时间离线，轮换可能导致令牌链断裂，需配合极长的有效期和设备绑定。 |
+| 场景                                  | 建议策略                                | 理由                                                                                                          |
+| ------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **高安全需求 (银行、支付、企业后台)** | **必须轮换 (模式 B)**                   | 防止令牌泄露后的长期潜伏，支持异常检测。                                                                      |
+| **普通互联网应用 (社交、资讯)**       | **建议轮换** 或 **长有效期 + 短Access** | 平衡安全与体验。如果不想做轮换，务必确保 Refresh Token 有较短的绝对有效期（如 7-14 天），并结合 IP 指纹校验。 |
+| **IoT 设备 / 极低频交互**             | **静态 (模式 A)**                       | 设备可能长时间离线，轮换可能导致令牌链断裂，需配合极长的有效期和设备绑定。                                    |
 
 ## ⭐单点登录介绍
 
@@ -313,7 +364,6 @@ JwtEnforcer::clearClientUser('mobile');
 
 - 在配置文件中设置 `single_enable` 为 `true` 。
 - 必须在给不同的客户端生成令牌时，扩展数据中添加 `client` 字段，表示当前登录的端。
-
 
 ## 相关链接
 
